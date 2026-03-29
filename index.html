@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fast Keno Pro - @filimoon21</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        :root {
+            --bg: #0f0f0f;
+            --gold: #f39c12;
+            --green: #27ae60;
+            --red: #e74c3c;
+            --card: #1a1a1a;
+        }
+
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, sans-serif;
+            background-color: var(--bg);
+            color: white; margin: 0; padding: 15px; text-align: center;
+            -webkit-user-select: none;
+        }
+
+        .header {
+            background: linear-gradient(145deg, #222, #000);
+            padding: 20px; border-radius: 20px; border: 1px solid var(--gold);
+            margin-bottom: 15px; box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+        }
+
+        .user-info { font-size: 12px; color: #888; margin-bottom: 5px; }
+        .balance { font-size: 35px; font-weight: 900; color: var(--gold); }
+
+        .display-area {
+            background: var(--card); border-radius: 15px; padding: 15px;
+            margin-bottom: 15px; border: 1px solid #333; min-height: 150px;
+        }
+
+        #currentNum { font-size: 75px; font-weight: 900; color: var(--gold); height: 80px; }
+
+        .balls-container {
+            display: flex; flex-wrap: wrap; justify-content: center;
+            gap: 6px; margin-top: 15px;
+        }
+
+        .ball {
+            width: 32px; height: 32px; background: #333; border-radius: 50%;
+            font-size: 13px; display: flex; align-items: center; justify-content: center;
+            border: 1px solid #444; animation: pop 0.3s ease-out;
+        }
+
+        @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+        .grid {
+            display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px;
+            background: #000; padding: 12px; border-radius: 15px; margin-bottom: 20px;
+        }
+
+        .num {
+            background: #2c3e50; padding: 12px 0; font-size: 14px;
+            border-radius: 8px; cursor: pointer; transition: 0.2s;
+        }
+
+        .num.selected { background: var(--gold); color: #000; font-weight: bold; box-shadow: 0 0 10px var(--gold); }
+        .num.winner { background: var(--green) !important; color: white; transform: scale(1.1); }
+
+        .btn {
+            padding: 18px; border: none; border-radius: 15px;
+            font-weight: bold; cursor: pointer; width: 100%; font-size: 17px;
+            margin-bottom: 10px; transition: 0.3s;
+        }
+
+        .play-btn { background: var(--gold); color: #000; }
+        .play-btn:disabled { background: #444; color: #777; cursor: not-allowed; }
+        
+        .wallet-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .dep-btn { background: var(--green); color: white; }
+        .with-btn { background: var(--red); color: white; }
+
+        .panel {
+            background: #222; padding: 15px; border-radius: 10px; margin-top: 10px;
+            display: none; text-align: left; font-size: 13px; border-left: 5px solid var(--gold);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="user-info" id="userInfo">በእንግዳነት እየተጫወቱ ነው</div>
+        <div class="balance"><span id="balanceDisplay">50.00</span> ETB</div>
+    </div>
+
+    <div class="display-area">
+        <div id="currentNum">--</div>
+        <div id="ballsContainer" class="balls-container"></div>
+    </div>
+
+    <div style="margin-bottom: 15px;">
+        <label style="font-size: 12px; color: #888;">መወራረድ የሚፈልጉት መጠን</label><br>
+        <input type="number" id="betInput" value="10" min="10" step="10" 
+               style="width: 50%; padding: 10px; background: #000; border: 1px solid #333; color: var(--gold); border-radius: 10px; text-align: center; font-size: 20px; font-weight: bold; margin-top: 5px;">
+    </div>
+
+    <div class="grid" id="kenoGrid"></div>
+
+    <button id="playBtn" class="btn play-btn" onclick="startGame()">🎰 እጣ አውጣ (Live Draw)</button>
+
+    <div class="wallet-btns">
+        <button class="btn dep-btn" onclick="showPanel('depPanel')">ገንዘብ አስገባ</button>
+        <button class="btn with-btn" onclick="handleWithdraw()">ገንዘብ አውጣ</button>
+    </div>
+
+    <div id="depPanel" class="panel">
+        <b>አካውንት ለመሙላት፡</b><br>
+        1. በቴሌብር <b>0998012433</b> ይላኩ።<br>
+        2. የላኩበትን ስክሪንሹት ለ <a href="https://t.me/filimoon21" style="color:var(--gold)">@filimoon21</a> ይላኩ።<br>
+        3. በ 5 ደቂቃ ውስጥ ባላንስዎ ይሞላል።
+    </div>
+
+    <audio id="sfxPop" src="https://www.soundjay.com/buttons/sounds/button-16.mp3"></audio>
+    <audio id="sfxWin" src="https://www.soundjay.com/human/sounds/applause-01.mp3"></audio>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        // Wallet & Persistence
+        let balance = parseFloat(localStorage.getItem('keno_balance')) || 50.00;
+        let gameCount = parseInt(localStorage.getItem('game_count')) || 0;
+        let selectedNums = new Set();
+        let isPlaying = false;
+
+        const uInfo = tg.initDataUnsafe.user;
+        if(uInfo) document.getElementById('userInfo').innerText = `ሰላም ${uInfo.first_name} (ID: ${uInfo.id})`;
+
+        // Build Grid
+        const grid = document.getElementById('kenoGrid');
+        for (let i = 1; i <= 80; i++) {
+            const d = document.createElement('div');
+            d.className = 'num';
+            d.id = `num-${i}`;
+            d.innerText = i;
+            d.onclick = () => {
+                if(isPlaying) return;
+                if(selectedNums.has(i)) {
+                    selectedNums.delete(i);
+                    d.classList.remove('selected');
+                } else if(selectedNums.size < 10) {
+                    selectedNums.add(i);
+                    d.classList.add('selected');
+                }
+            };
+            grid.appendChild(d);
+        }
+
+        function updateUI() {
+            document.getElementById('balanceDisplay').innerText = balance.toFixed(2);
+            localStorage.setItem('keno_balance', balance);
+            localStorage.setItem('game_count', gameCount);
+        }
+
+        async function startGame() {
+            const bet = parseFloat(document.getElementById('betInput').value);
+            if(selectedNums.size < 2) return tg.showAlert("ቢያንስ 2 ቁጥሮችን ይምረጡ!");
+            if(balance < bet) return tg.showAlert("በቂ ባላንስ የለዎትም!");
+
+            isPlaying = true;
+            balance -= bet;
+            gameCount++;
+            updateUI();
+            
+            const pBtn = document.getElementById('playBtn');
+            pBtn.disabled = true;
+            document.getElementById('ballsContainer').innerHTML = "";
+            document.querySelectorAll('.num').forEach(n => n.classList.remove('winner'));
+
+            // Profit Logic & Draw
+            let userArr = Array.from(selectedNums);
+            let winners = [];
+
+            if(gameCount === 1) winners = userArr.slice(0, 3); // 1st game win
+            else if(gameCount % 4 === 0) winners = userArr.slice(0, 2); // Every 4th win
+
+            while(winners.length < 20) {
+                let r = Math.floor(Math.random() * 80) + 1;
+                if(!winners.includes(r)) winners.push(r);
+            }
+            winners.sort(() => Math.random() - 0.5); // Randomize sequence
+
+            // Draw Animation (2 sec interval)
+            for(let n of winners) {
+                document.getElementById('currentNum').innerText = n;
+                document.getElementById('sfxPop').play().catch(()=>{});
+                
+                const b = document.createElement('div');
+                b.className = 'ball';
+                b.innerText = n;
+                document.getElementById('ballsContainer').appendChild(b);
+                document.getElementById(`num-${n}`).classList.add('winner');
+                
+                await new Promise(r => setTimeout(r, 2000));
+            }
+
+            // Results
+            let hits = userArr.filter(x => winners.includes(x)).length;
+            let mult = 0;
+            if(hits >= 10) mult = 20;
+            else if(hits >= 5) mult = 10;
+            else if(hits >= 2) mult = 2;
+
+            if(mult > 0) {
+                let winAmt = bet * mult;
+                balance += winAmt;
+                updateUI();
+                document.getElementById('sfxWin').play().catch(()=>{});
+                tg.showAlert(`እንኳን ደስ አለዎት! ${hits} ቁጥሮች ገጥመው ${winAmt} ETB አሸንፈዋል!`);
+            }
+
+            startCooldown();
+        }
+
+        function startCooldown() {
+            let sec = 20;
+            const pBtn = document.getElementById('playBtn');
+            const timer = setInterval(() => {
+                pBtn.innerText = `ቀጣይ ጨዋታ በ ${sec}...`;
+                sec--;
+                if(sec < 0) {
+                    clearInterval(timer);
+                    isPlaying = false;
+                    pBtn.disabled = false;
+                    pBtn.innerText = "🎰 እጣ አውጣ (Live Draw)";
+                    selectedNums.clear();
+                    document.querySelectorAll('.selected').forEach(n => n.classList.remove('selected'));
+                }
+            }, 1000);
+        }
+
+        function handleWithdraw() {
+            if(balance < 100) return tg.showAlert("ገንዘብ ለማውጣት ቢያንስ 100 ብር ያስፈልጋል!");
+            tg.showConfirm(`ባላንስዎ ${balance.toFixed(2)} ብር ነው። ጥያቄ ይላክ?`, (ok) => {
+                if(ok) {
+                    const data = { action: "withdraw", id: uInfo?.id || "N/A", amt: balance };
+                    tg.sendData(JSON.stringify(data));
+                    tg.showAlert("ጥያቄዎ ተልኳል። @filimoon21 ይከፍሉዎታል።");
+                }
+            });
+        }
+
+        function showPanel(id) {
+            const p = document.getElementById(id);
+            p.style.display = p.style.display === 'block' ? 'none' : 'block';
+        }
+
+        updateUI();
+    </script>
+</body>
+</html>
